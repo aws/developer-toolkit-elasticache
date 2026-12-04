@@ -1,0 +1,35 @@
+name: .NET CI
+
+on:
+  push:
+    branches:
+      - main
+      - "release-*"
+    paths:
+      - "dotnet/**"
+      - ".github/workflows/dotnet.yml"
+  pull_request:
+    paths:
+      - "dotnet/**"
+      - ".github/workflows/dotnet.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Test
+        run: dotnet test dotnet/Amazon.ElastiCache.Auth.sln --configuration Release
+
+      - name: Build NuGet package
+        run: dotnet pack dotnet/src/Amazon.ElastiCache.Auth --configuration Release --no-restore
