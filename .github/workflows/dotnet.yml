@@ -40,7 +40,8 @@ jobs:
           dotnet-version: '8.0.x'
 
       - name: Test
-        run: dotnet test dotnet/Amazon.ElastiCache.Auth.sln --configuration Release
+        # The xUnit executable runs on both SDK 8 and newer hosted SDKs.
+        run: dotnet run --project dotnet/tests/Amazon.ElastiCache.Auth.Tests --configuration Release
 
       - name: Build NuGet package
         if: matrix.sdk == 'minimum'

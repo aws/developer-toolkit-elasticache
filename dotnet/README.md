@@ -62,9 +62,9 @@ The manager begins signing on the first request. It refreshes after five minutes
 
 The library uses the SigV4 presigner in the AWS SDK for .NET runtime internals. It requires `AWSSDK.Core` 4.0.102.11 or later, and CI checks the signed tokens against both the minimum and latest stable v4 releases.
 
-Run from the repository root with the .NET 8 SDK or later.
+Run from the repository root with the .NET 8 SDK or later and the .NET 8 runtime. The test project includes an executable xUnit runner.
 
 ```bash
-dotnet test dotnet/Amazon.ElastiCache.Auth.sln --configuration Release
+dotnet run --project dotnet/tests/Amazon.ElastiCache.Auth.Tests --configuration Release
 dotnet pack dotnet/src/Amazon.ElastiCache.Auth --configuration Release
 ```
