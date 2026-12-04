@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <PackageId>Amazon.ElastiCache.Auth</PackageId>
+    <Authors>Amazon Web Services</Authors>
+    <Description>IAM authentication tokens for Amazon ElastiCache.</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/aws/developer-toolkit-elasticache</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <ElastiCacheAwsSdkCoreVersion Condition="'$(ElastiCacheAwsSdkCoreVersion)' == ''">4.0.102.11</ElastiCacheAwsSdkCoreVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.Core" Version="$(ElastiCacheAwsSdkCoreVersion)" />
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <None Include="../../../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="../../../NOTICE" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>
