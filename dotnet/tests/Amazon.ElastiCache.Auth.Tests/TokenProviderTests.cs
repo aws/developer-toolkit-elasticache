@@ -79,41 +79,93 @@ public sealed class TokenProviderTests
     }
 
     [Fact]
+    public async Task RejectsMissingCredentials()
+    {
+        var provider = new ElastiCacheIamAuthTokenProvider(Options,
+            new TestCredentials(_ => Task.FromResult<ImmutableCredentials>(null!)));
+
+        var error = await Assert.ThrowsAsync<ConfigurationException>(provider.GetTokenAsync);
+        Assert.Contains("No AWS credentials found", error.Message);
+        Assert.Null(error.InnerException);
+    }
+
+    [Theory]
+    [InlineData("", SecretKey, "awsAccessKeyId")]
+    [InlineData(AccessKey, "", "awsSecretAccessKey")]
+    public async Task ReportsEmptyKeysRejectedByTheSdk(string accessKey, string secretKey, string parameterName)
+    {
+        var provider = new ElastiCacheIamAuthTokenProvider(Options,
+            new TestCredentials(_ => Task.FromResult(new ImmutableCredentials(accessKey, secretKey, null))));
+
+        var error = await Assert.ThrowsAsync<ConfigurationException>(provider.GetTokenAsync);
+        Assert.Equal(parameterName, Assert.IsType<ArgumentNullException>(error.InnerException).ParamName);
+    }
+
+    [Fact]
+    public async Task PreservesTheCredentialProviderFailure()
+    {
+        var failure = new TimeoutException("Credential source timed out");
+        var provider = new ElastiCacheIamAuthTokenProvider(Options,
+            new TestCredentials(_ => Task.FromException<ImmutableCredentials>(failure)));
+
+        var error = await Assert.ThrowsAsync<ConfigurationException>(provider.GetTokenAsync);
+        Assert.Contains("Could not resolve AWS credentials", error.Message);
+        Assert.Same(failure, error.InnerException);
+    }
+
+    [Fact]
+    public void RejectsMissingRegion()
+    {
+        var originalRegion = AWSConfigs.AWSRegion;
+        var originalProfile = AWSConfigs.AWSProfileName;
+        using var environment = new AwsEnvironment(new Dictionary<string, string?>
+        {
+            ["AWS_REGION"] = null,
+            ["AWS_DEFAULT_REGION"] = null,
+            ["AWS_PROFILE"] = null,
+            ["AWS_EC2_METADATA_DISABLED"] = "true",
+        });
+
+        try
+        {
+            AWSConfigs.AWSRegion = null;
+            AWSConfigs.AWSProfileName = $"missing-region-{Guid.NewGuid():N}";
+            FallbackRegionFactory.Reset();
+
+            var error = Assert.Throws<ConfigurationException>(
+                () => new ElastiCacheIamAuthTokenProvider(Options with { Region = null }));
+            Assert.Contains("No AWS region found", error.Message);
+            Assert.Null(error.InnerException);
+        }
+        finally
+        {
+            AWSConfigs.AWSRegion = originalRegion;
+            AWSConfigs.AWSProfileName = originalProfile;
+            FallbackRegionFactory.Reset();
+        }
+    }
+
+    [Fact]
     public async Task UsesExplicitThenEnvironmentRegionAndDefaultCredentials()
     {
-        var values = new Dictionary<string, string?>
+        using var environment = new AwsEnvironment(new Dictionary<string, string?>
         {
             ["AWS_REGION"] = "us-west-2",
             ["AWS_DEFAULT_REGION"] = "eu-west-1",
             ["AWS_ACCESS_KEY_ID"] = AccessKey,
             ["AWS_SECRET_ACCESS_KEY"] = SecretKey,
             ["AWS_SESSION_TOKEN"] = null,
-        };
-        var previous = values.Keys.ToDictionary(name => name, Environment.GetEnvironmentVariable);
-        try
-        {
-            foreach (var (name, value) in values)
-            {
-                Environment.SetEnvironmentVariable(name, value);
-            }
+        });
 
-            var clock = new SigningClock();
-            var explicitRegion = new ElastiCacheIamAuthTokenProvider(Options, timeProvider: clock);
-            var fromEnvironment = new ElastiCacheIamAuthTokenProvider(Options with { Region = null }, timeProvider: clock);
-            Environment.SetEnvironmentVariable("AWS_REGION", null);
-            var fallback = new ElastiCacheIamAuthTokenProvider(Options with { Region = null }, timeProvider: clock);
+        var clock = new SigningClock();
+        var explicitRegion = new ElastiCacheIamAuthTokenProvider(Options, timeProvider: clock);
+        var fromEnvironment = new ElastiCacheIamAuthTokenProvider(Options with { Region = null }, timeProvider: clock);
+        Environment.SetEnvironmentVariable("AWS_REGION", null);
+        var fallback = new ElastiCacheIamAuthTokenProvider(Options with { Region = null }, timeProvider: clock);
 
-            Assert.Contains($"{AccessKey}%2F20250101%2Fus-east-1%2F", await explicitRegion.GetTokenAsync());
-            Assert.Contains($"{AccessKey}%2F20250101%2Fus-west-2%2F", await fromEnvironment.GetTokenAsync());
-            Assert.Contains($"{AccessKey}%2F20250101%2Feu-west-1%2F", await fallback.GetTokenAsync());
-        }
-        finally
-        {
-            foreach (var (name, value) in previous)
-            {
-                Environment.SetEnvironmentVariable(name, value);
-            }
-        }
+        Assert.Contains($"{AccessKey}%2F20250101%2Fus-east-1%2F", await explicitRegion.GetTokenAsync());
+        Assert.Contains($"{AccessKey}%2F20250101%2Fus-west-2%2F", await fromEnvironment.GetTokenAsync());
+        Assert.Contains($"{AccessKey}%2F20250101%2Feu-west-1%2F", await fallback.GetTokenAsync());
     }
 
     internal static Dictionary<string, string> ParseQuery(string token) => token.Split('?', 2)[1].Split('&')
@@ -123,5 +175,35 @@ public sealed class TokenProviderTests
     internal sealed class SigningClock : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+    }
+
+    internal sealed class TestCredentials(Func<int, Task<ImmutableCredentials>> resolve) : AWSCredentials
+    {
+        private int calls;
+        public int Calls => Volatile.Read(ref calls);
+        public override ImmutableCredentials GetCredentials() => throw new NotSupportedException();
+        public override Task<ImmutableCredentials> GetCredentialsAsync() => resolve(Interlocked.Increment(ref calls));
+    }
+
+    private sealed class AwsEnvironment : IDisposable
+    {
+        private readonly Dictionary<string, string?> previous;
+
+        public AwsEnvironment(Dictionary<string, string?> values)
+        {
+            previous = values.Keys.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+            foreach (var (name, value) in values)
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (var (name, value) in previous)
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+        }
     }
 }

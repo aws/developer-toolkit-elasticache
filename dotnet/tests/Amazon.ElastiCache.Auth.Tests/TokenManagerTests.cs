@@ -83,13 +83,14 @@ public sealed class TokenManagerTests
     [Fact]
     public async Task ExpiredTokenIsNeverReturnedAfterRetryExhaustion()
     {
+        var failure = new TimeoutException("Credential source timed out");
         var firstFailure = new TaskCompletionSource<ImmutableCredentials>(TaskCreationOptions.RunContinuationsAsynchronously);
         var credentials = new TestCredentials(attempt => attempt switch
         {
             1 => Task.FromResult(Initial),
             2 => firstFailure.Task,
             10 => Task.FromResult(Rotated),
-            _ => Task.FromException<ImmutableCredentials>(new InvalidOperationException("Credential source unavailable")),
+            _ => Task.FromException<ImmutableCredentials>(failure),
         });
         var clock = new TestClock();
         using var manager = new ElastiCacheIamAuthTokenManager(Options, credentials, timeProvider: clock);
@@ -97,11 +98,31 @@ public sealed class TokenManagerTests
         var original = await manager.GetTokenAsync();
         clock.Advance(TimeSpan.FromSeconds(880));
         var expiredRefresh = manager.GetTokenAsync();
-        firstFailure.SetException(new InvalidOperationException("Credential source unavailable"));
+        firstFailure.SetException(failure);
         var error = await Assert.ThrowsAsync<TokenRefreshException>(() => expiredRefresh);
-        Assert.IsType<ConfigurationException>(error.InnerException);
+        var configurationError = Assert.IsType<ConfigurationException>(error.InnerException);
+        Assert.Same(failure, configurationError.InnerException);
         Assert.Equal(9, credentials.Calls);
         Assert.NotEqual(original, await manager.GetTokenAsync());
+    }
+
+    [Fact]
+    public async Task FailedInitialRefreshPreservesCauseAndAllowsForcedRecovery()
+    {
+        var failure = new TimeoutException("Credential source timed out");
+        var credentials = new TestCredentials(attempt => attempt <= 8
+            ? Task.FromException<ImmutableCredentials>(failure)
+            : Task.FromResult(Rotated));
+        using var manager = new ElastiCacheIamAuthTokenManager(Options, credentials, timeProvider: new TestClock());
+
+        var error = await Assert.ThrowsAsync<ConfigurationException>(manager.GetTokenAsync);
+        Assert.Same(failure, error.InnerException);
+        Assert.Equal(8, credentials.Calls);
+
+        var token = await manager.RefreshTokenAsync();
+        Assert.Contains("X-Amz-Security-Token=session", token);
+        Assert.Equal(token, await manager.GetTokenAsync());
+        Assert.Equal(9, credentials.Calls);
     }
 
     [Fact]
@@ -120,6 +141,7 @@ public sealed class TokenManagerTests
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             manager.Dispose();
+            manager.Dispose();
             await Assert.ThrowsAsync<ObjectDisposedException>(() => token);
             await Assert.ThrowsAsync<ObjectDisposedException>(async () => await manager.GetTokenAsync());
         }
@@ -135,14 +157,6 @@ public sealed class TokenManagerTests
     public void RejectsUnsafeRefreshIntervals(int seconds) =>
         Assert.Throws<ArgumentOutOfRangeException>("refreshAfter", () =>
             new ElastiCacheIamAuthTokenManager(Options, refreshAfter: TimeSpan.FromSeconds(seconds)));
-
-    private sealed class TestCredentials(Func<int, Task<ImmutableCredentials>> resolve) : AWSCredentials
-    {
-        private int calls;
-        public int Calls => Volatile.Read(ref calls);
-        public override ImmutableCredentials GetCredentials() => throw new NotSupportedException();
-        public override Task<ImmutableCredentials> GetCredentialsAsync() => resolve(Interlocked.Increment(ref calls));
-    }
 
     private sealed class TestClock : TimeProvider
     {

@@ -18,6 +18,7 @@ public sealed class ElastiCacheIamAuthTokenProvider
     private const string SigningService = "elasticache";
     private const string NoRegionMessage = "No AWS region found. Specify a region or configure one through AWS_REGION, AWS_DEFAULT_REGION, or the AWS SDK region chain.";
     private const string NoCredentialsMessage = "No AWS credentials found. Configure credentials through the AWS SDK credential chain or supply an AWSCredentials provider.";
+    private const string CredentialResolutionFailedMessage = "Could not resolve AWS credentials. Check the AWS SDK credential chain or the supplied AWSCredentials provider.";
     private static readonly Regex CacheNamePattern = new(@"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z");
     private static readonly Regex UserIdPattern = new(@"\A(?:default\.)?[a-z][a-z0-9-]*\z");
 
@@ -65,9 +66,9 @@ public sealed class ElastiCacheIamAuthTokenProvider
             var provider = credentials ?? await DefaultAWSCredentialsIdentityResolver.GetCredentialsAsync(null).ConfigureAwait(false);
             resolved = await provider.GetCredentialsAsync().ConfigureAwait(false);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            throw new ConfigurationException(NoCredentialsMessage);
+            throw new ConfigurationException(CredentialResolutionFailedMessage, ex);
         }
 
         if (resolved is null || string.IsNullOrEmpty(resolved.AccessKey) || string.IsNullOrEmpty(resolved.SecretKey))
@@ -128,9 +129,9 @@ public sealed class ElastiCacheIamAuthTokenProvider
             resolved = candidates.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))
                 ?? FallbackRegionFactory.GetRegionEndpoint()?.SystemName;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            throw new ConfigurationException(NoRegionMessage);
+            throw new ConfigurationException(NoRegionMessage, ex);
         }
 
         return resolved ?? throw new ConfigurationException(NoRegionMessage);

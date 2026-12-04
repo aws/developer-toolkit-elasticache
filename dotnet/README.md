@@ -60,6 +60,8 @@ The manager begins signing on the first request. It refreshes after five minutes
 
 ## Build and test
 
+The library uses the SigV4 presigner in the AWS SDK for .NET runtime internals. It requires `AWSSDK.Core` 4.0.102.11 or later, and CI checks the signed tokens against both the minimum and latest stable v4 releases.
+
 Run from the repository root with the .NET 8 SDK or later.
 
 ```bash
