@@ -62,7 +62,7 @@ Catch `ToolkitInputException` to handle validation and AWS configuration errors 
 
 ## Build and test
 
-The library signs tokens directly and uses `AWSSDK.Core` 4.0.102.11 or later for credential and region resolution. CI runs the tests against the minimum and latest stable v4 releases on Linux, Windows, and macOS.
+The library uses the public SigV4 presigner in `AWSSDK.Core` 4.0.102.11 or later, along with the SDK's credential and region resolution. CI runs the tests against the minimum and latest stable v4 releases on Linux, Windows, and macOS.
 
 The checked-in `.snk` provides a stable assembly identity for strong-named consumers.
 
