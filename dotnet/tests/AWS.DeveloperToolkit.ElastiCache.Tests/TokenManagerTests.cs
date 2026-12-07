@@ -3,9 +3,9 @@
 
 using Amazon.Runtime;
 using Xunit;
-using static Amazon.ElastiCache.Auth.Tests.TokenProviderTests;
+using static AWS.DeveloperToolkit.ElastiCache.Tests.TokenProviderTests;
 
-namespace Amazon.ElastiCache.Auth.Tests;
+namespace AWS.DeveloperToolkit.ElastiCache.Tests;
 
 public sealed class TokenManagerTests
 {
@@ -155,8 +155,8 @@ public sealed class TokenManagerTests
     [InlineData(0)]
     [InlineData(880)]
     public void RejectsUnsafeRefreshIntervals(int seconds) =>
-        Assert.Throws<ArgumentOutOfRangeException>("refreshAfter", () =>
-            new ElastiCacheIamAuthTokenManager(Options, refreshAfter: TimeSpan.FromSeconds(seconds)));
+        Assert.Equal("refreshAfter", Assert.Throws<InvalidParameterException>(() =>
+            new ElastiCacheIamAuthTokenManager(Options, refreshAfter: TimeSpan.FromSeconds(seconds))).ParamName);
 
     private sealed class TestClock : TimeProvider
     {

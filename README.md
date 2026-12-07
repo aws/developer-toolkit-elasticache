@@ -16,7 +16,7 @@ cache with AWS credentials.
 | Python | [`developer-toolkit-elasticache`](https://pypi.org/project/developer-toolkit-elasticache/) on PyPI | [python/README.md](python/README.md) |
 | Java | `software.amazon.elasticache:developer-toolkit-elasticache` | [java/README.md](java/README.md) |
 | Node.js | `@aws/developer-toolkit-elasticache` on npm | [node/README.md](node/README.md) |
-| C# | `Amazon.ElastiCache.Auth` | [dotnet/README.md](dotnet/README.md) |
+| C# | `AWS.DeveloperToolkit.ElastiCache` | [dotnet/README.md](dotnet/README.md) |
 
 ## Quick start
 
@@ -79,7 +79,7 @@ chains, the async token provider, and client integration examples.
 ### C#
 
 ```csharp
-using Amazon.ElastiCache.Auth;
+using AWS.DeveloperToolkit.ElastiCache;
 
 var auth = new ElastiCacheIamAuthTokenProvider(new IamAuthTokenOptions
 {

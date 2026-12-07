@@ -4,11 +4,11 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{5DA5C68A-C31E-45AA-AD27-D81C6997C39D}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Amazon.ElastiCache.Auth", "src\Amazon.ElastiCache.Auth\Amazon.ElastiCache.Auth.csproj", "{3E2AFE4E-858C-46CE-B134-853F869F67EB}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AWS.DeveloperToolkit.ElastiCache", "src\AWS.DeveloperToolkit.ElastiCache\AWS.DeveloperToolkit.ElastiCache.csproj", "{3E2AFE4E-858C-46CE-B134-853F869F67EB}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{F53E8B4D-DDD0-4561-A6D4-24F88BF4717F}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Amazon.ElastiCache.Auth.Tests", "tests\Amazon.ElastiCache.Auth.Tests\Amazon.ElastiCache.Auth.Tests.csproj", "{CC5D0D09-05DD-450E-84C3-1F089068F4CF}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AWS.DeveloperToolkit.ElastiCache.Tests", "tests\AWS.DeveloperToolkit.ElastiCache.Tests\AWS.DeveloperToolkit.ElastiCache.Tests.csproj", "{CC5D0D09-05DD-450E-84C3-1F089068F4CF}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

@@ -4,10 +4,10 @@ Generate IAM authentication tokens for Amazon ElastiCache for Valkey and Redis O
 
 ## Generate a token
 
-Reference the library with `dotnet add reference /path/to/developer-toolkit-elasticache/dotnet/src/Amazon.ElastiCache.Auth/Amazon.ElastiCache.Auth.csproj`.
+Reference the library with `dotnet add reference /path/to/developer-toolkit-elasticache/dotnet/src/AWS.DeveloperToolkit.ElastiCache/AWS.DeveloperToolkit.ElastiCache.csproj`.
 
 ```csharp
-using Amazon.ElastiCache.Auth;
+using AWS.DeveloperToolkit.ElastiCache;
 
 var auth = new ElastiCacheIamAuthTokenProvider(new IamAuthTokenOptions
 {
@@ -58,13 +58,18 @@ This example supplies credentials at startup. If the client reuses its original 
 
 The manager begins signing on the first request. It refreshes after five minutes by default, serves a cached token while it is usable, and shares one active refresh across concurrent requests. A 20-second margin keeps it from returning a cached token near expiry. After an authentication rejection, call `RefreshTokenAsync()` to invalidate the cached password and obtain a replacement before reconnecting. Dispose the manager when the application no longer needs it.
 
+Catch `ToolkitInputException` to handle validation and AWS configuration errors together. Its subclasses are `InvalidParameterException` and `ConfigurationException`.
+
 ## Build and test
 
-The library uses the SigV4 presigner in the AWS SDK for .NET runtime internals. It requires `AWSSDK.Core` 4.0.102.11 or later, and CI checks the signed tokens against both the minimum and latest stable v4 releases.
+The library signs tokens directly and uses `AWSSDK.Core` 4.0.102.11 or later for credential and region resolution. CI runs the tests against the minimum and latest stable v4 releases on Linux, Windows, and macOS.
+
+The checked-in `.snk` provides a stable assembly identity for strong-named consumers.
 
 Run from the repository root with the .NET 8 SDK or later and the .NET 8 runtime. The test project includes an executable xUnit runner.
 
 ```bash
-dotnet run --project dotnet/tests/Amazon.ElastiCache.Auth.Tests --configuration Release
-dotnet pack dotnet/src/Amazon.ElastiCache.Auth --configuration Release
+dotnet format dotnet/AWS.DeveloperToolkit.ElastiCache.sln --verify-no-changes
+dotnet run --project dotnet/tests/AWS.DeveloperToolkit.ElastiCache.Tests --configuration Release
+dotnet pack dotnet/src/AWS.DeveloperToolkit.ElastiCache --configuration Release
 ```

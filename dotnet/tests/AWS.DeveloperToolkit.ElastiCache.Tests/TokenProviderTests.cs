@@ -1,10 +1,11 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+using Amazon;
 using Amazon.Runtime;
 using Xunit;
 
-namespace Amazon.ElastiCache.Auth.Tests;
+namespace AWS.DeveloperToolkit.ElastiCache.Tests;
 
 public sealed class TokenProviderTests
 {
@@ -50,15 +51,21 @@ public sealed class TokenProviderTests
     public void RejectsInvalidTargets(string? serverless, string? replicationGroup)
     {
         var options = Options with { ServerlessCacheName = serverless, ReplicationGroupId = replicationGroup };
-        Assert.ThrowsAny<ArgumentException>(() => new ElastiCacheIamAuthTokenProvider(options));
+        var error = Assert.ThrowsAny<ToolkitInputException>(() => new ElastiCacheIamAuthTokenProvider(options));
+        Assert.IsType<InvalidParameterException>(error);
     }
+
+    [Fact]
+    public void RejectsMissingOptions() =>
+        Assert.Equal("options", Assert.Throws<InvalidParameterException>(() => new ElastiCacheIamAuthTokenProvider(null!)).ParamName);
 
     [Theory]
     [InlineData("")]
     [InlineData("test.user")]
     [InlineData("testuser\n")]
     public void RejectsInvalidUserIds(string userId) =>
-        Assert.Throws<ArgumentException>("UserId", () => new ElastiCacheIamAuthTokenProvider(Options with { UserId = userId }));
+        Assert.Equal("UserId", Assert.Throws<InvalidParameterException>(
+            () => new ElastiCacheIamAuthTokenProvider(Options with { UserId = userId })).ParamName);
 
     [Fact]
     public async Task SignsAndEncodesTemporaryCredentials()
@@ -84,7 +91,8 @@ public sealed class TokenProviderTests
         var provider = new ElastiCacheIamAuthTokenProvider(Options,
             new TestCredentials(_ => Task.FromResult<ImmutableCredentials>(null!)));
 
-        var error = await Assert.ThrowsAsync<ConfigurationException>(provider.GetTokenAsync);
+        var error = Assert.IsType<ConfigurationException>(
+            await Assert.ThrowsAnyAsync<ToolkitInputException>(provider.GetTokenAsync));
         Assert.Contains("No AWS credentials found", error.Message);
         Assert.Null(error.InnerException);
     }

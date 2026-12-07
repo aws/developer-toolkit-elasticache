@@ -2,20 +2,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
+using Amazon;
 using Amazon.Runtime;
 using Amazon.Runtime.Credentials;
-using Amazon.Runtime.Internal;
-using Amazon.Runtime.Internal.Auth;
-using Amazon.Runtime.Internal.Util;
 
-namespace Amazon.ElastiCache.Auth;
+namespace AWS.DeveloperToolkit.ElastiCache;
 
 /// <summary>Generates fresh SigV4 authentication tokens for an ElastiCache user.</summary>
 public sealed class ElastiCacheIamAuthTokenProvider
 {
     internal const int TokenLifetimeSeconds = 900;
+    private const string SigningAlgorithm = "AWS4-HMAC-SHA256";
     private const string SigningService = "elasticache";
+    private const string SigningTerminator = "aws4_request";
+    private const string EmptyPayloadHash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     private const string NoRegionMessage = "No AWS region found. Specify a region or configure one through AWS_REGION, AWS_DEFAULT_REGION, or the AWS SDK region chain.";
     private const string NoCredentialsMessage = "No AWS credentials found. Configure credentials through the AWS SDK credential chain or supply an AWSCredentials provider.";
     private const string CredentialResolutionFailedMessage = "Could not resolve AWS credentials. Check the AWS SDK credential chain or the supplied AWSCredentials provider.";
@@ -35,11 +38,15 @@ public sealed class ElastiCacheIamAuthTokenProvider
     public ElastiCacheIamAuthTokenProvider(
         IamAuthTokenOptions options, AWSCredentials? credentials = null, TimeProvider? timeProvider = null)
     {
-        ArgumentNullException.ThrowIfNull(options);
+        if (options is null)
+        {
+            throw new InvalidParameterException("Specify token options.", nameof(options));
+        }
+
         serverless = !string.IsNullOrEmpty(options.ServerlessCacheName);
         if (serverless == !string.IsNullOrEmpty(options.ReplicationGroupId))
         {
-            throw new ArgumentException("Specify exactly one of ServerlessCacheName and ReplicationGroupId.", nameof(options));
+            throw new InvalidParameterException("Specify exactly one of ServerlessCacheName and ReplicationGroupId.", nameof(options));
         }
 
         cacheName = serverless
@@ -76,41 +83,63 @@ public sealed class ElastiCacheIamAuthTokenProvider
             throw new ConfigurationException(NoCredentialsMessage);
         }
 
-        // ElastiCache expects the resource identifier as the signing host.
-        var request = new DefaultRequest(new ConnectRequest(), SigningService)
+        var issuedAt = timeProvider.GetUtcNow();
+        return (Presign(resolved, issuedAt.UtcDateTime), issuedAt);
+    }
+
+    private string Presign(ImmutableCredentials credentials, DateTime utcTime)
+    {
+        var date = utcTime.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        var timestamp = utcTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+        var scope = $"{date}/{region}/{SigningService}/{SigningTerminator}";
+
+        // The fixed query parameter names are already URI-safe, so sort them directly.
+        var parameters = new SortedDictionary<string, string>(StringComparer.Ordinal)
         {
-            Endpoint = new Uri($"https://{cacheName}/"),
-            ResourcePath = "/",
-            HttpMethod = "GET",
-            UseQueryString = true,
+            ["Action"] = "connect",
+            ["User"] = UserId,
+            ["X-Amz-Algorithm"] = SigningAlgorithm,
+            ["X-Amz-Credential"] = $"{credentials.AccessKey}/{scope}",
+            ["X-Amz-Date"] = timestamp,
+            ["X-Amz-Expires"] = TokenLifetimeSeconds.ToString(CultureInfo.InvariantCulture),
+            ["X-Amz-SignedHeaders"] = "host",
         };
-        request.Parameters.Add("Action", "connect");
-        request.Parameters.Add("User", UserId);
-        request.Parameters.Add("X-Amz-Expires", TokenLifetimeSeconds.ToString(CultureInfo.InvariantCulture));
         if (serverless)
         {
-            request.Parameters.Add("ResourceType", "ServerlessCache");
-        }
-        if (resolved.UseToken)
-        {
-            request.Parameters.Add("X-Amz-Security-Token", resolved.Token);
+            parameters.Add("ResourceType", "ServerlessCache");
         }
 
-        var issuedAt = timeProvider.GetUtcNow();
-        var signature = AWS4PreSignedUrlSigner.SignRequest(
-            request, null, new RequestMetrics(), resolved.AccessKey, resolved.SecretKey,
-            SigningService, region, issuedAt.UtcDateTime);
-        var query = string.Join("&", request.Parameters.Select(parameter =>
-            $"{Uri.EscapeDataString(parameter.Key)}={Uri.EscapeDataString(parameter.Value)}"));
-        return ($"{cacheName}/?{query}&{signature.ForQueryParameters}", issuedAt);
+        if (credentials.UseToken)
+        {
+            parameters.Add("X-Amz-Security-Token", credentials.Token);
+        }
+
+        var query = string.Join("&", parameters.Select(parameter =>
+            $"{parameter.Key}={Uri.EscapeDataString(parameter.Value)}"));
+        // ElastiCache expects the resource identifier as the signing host.
+        var canonicalRequest = $"GET\n/\n{query}\nhost:{cacheName}\n\nhost\n{EmptyPayloadHash}";
+        var requestHash = ToLowerHex(SHA256.HashData(Encoding.UTF8.GetBytes(canonicalRequest)));
+        var stringToSign = $"{SigningAlgorithm}\n{timestamp}\n{scope}\n{requestHash}";
+
+        var dateKey = Sign(Encoding.UTF8.GetBytes($"AWS4{credentials.SecretKey}"), date);
+        var regionKey = Sign(dateKey, region);
+        var serviceKey = Sign(regionKey, SigningService);
+        var signingKey = Sign(serviceKey, SigningTerminator);
+        var signature = ToLowerHex(Sign(signingKey, stringToSign));
+        return $"{cacheName}/?{query}&X-Amz-Signature={signature}";
     }
+
+    private static byte[] Sign(byte[] key, string value) =>
+        HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(value));
+
+    private static string ToLowerHex(byte[] bytes) => Convert.ToHexString(bytes).ToLowerInvariant();
 
     private static string Normalize(string? value, Regex pattern, string parameterName)
     {
         var normalized = value?.ToLowerInvariant();
         if (normalized is null || !pattern.IsMatch(normalized))
         {
-            throw new ArgumentException($"The value must match {pattern}.", parameterName);
+            throw new InvalidParameterException($"The value must match {pattern}.", parameterName);
         }
 
         return normalized;
@@ -136,6 +165,4 @@ public sealed class ElastiCacheIamAuthTokenProvider
 
         return resolved ?? throw new ConfigurationException(NoRegionMessage);
     }
-
-    private sealed class ConnectRequest : AmazonWebServiceRequest;
 }

@@ -3,7 +3,7 @@
 
 using Amazon.Runtime;
 
-namespace Amazon.ElastiCache.Auth;
+namespace AWS.DeveloperToolkit.ElastiCache;
 
 /// <summary>Caches an ElastiCache IAM token and renews it in the background.</summary>
 public sealed class ElastiCacheIamAuthTokenManager : IDisposable
@@ -42,7 +42,7 @@ public sealed class ElastiCacheIamAuthTokenManager : IDisposable
         this.refreshAfter = refreshAfter ?? DefaultRefreshAfter;
         if (this.refreshAfter <= TimeSpan.Zero || this.refreshAfter >= EffectiveLifetime)
         {
-            throw new ArgumentOutOfRangeException(nameof(refreshAfter), "Use a refresh interval greater than zero and less than 880 seconds.");
+            throw new InvalidParameterException("Use a refresh interval greater than zero and less than 880 seconds.", nameof(refreshAfter));
         }
 
         clock = timeProvider ?? TimeProvider.System;

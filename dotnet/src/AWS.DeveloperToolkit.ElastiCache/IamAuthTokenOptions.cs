@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-namespace Amazon.ElastiCache.Auth;
+namespace AWS.DeveloperToolkit.ElastiCache;
 
 /// <summary>Settings for ElastiCache IAM token generation.</summary>
 public sealed record IamAuthTokenOptions
