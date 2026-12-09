@@ -1,0 +1,164 @@
+name: Publish .NET package to NuGet
+
+# Publishes with nuget.org trusted publishing: the publish job exchanges its GitHub OIDC
+# token for a one-hour nuget.org key, so no API key is stored anywhere. The trusted publishing
+# policy pins this file name and the `nuget` environment; renaming either breaks publishing.
+#
+# Unlike the other languages this runs from `main` by hand, not from a release tag: the
+# environment only accepts `main`, because a tag can point at an unreviewed commit. Create
+# the dotnet-v* release tag after the publish succeeds.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to publish; must match dotnet/src/AWS.DeveloperToolkit.ElastiCache/*.csproj
+        required: true
+      dry_run:
+        description: Mint a key but do not push
+        type: boolean
+        default: true
+
+permissions: {}
+
+# cancel-in-progress: false — cancelling mid-publish can leave a release half done.
+concurrency:
+  group: dotnet-release
+  cancel-in-progress: false
+
+jobs:
+  # Same matrix as the CI workflow, Ubuntu only: the library against the minimum and the
+  # latest AWSSDK.Core v4. The test project targets net8.0, so it needs the .NET 8 runtime;
+  # bump the SDK here together with dotnet.yml when the library moves to a newer target.
+  test:
+    name: test (AWSSDK.Core ${{ matrix.sdk.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false  # report every variant, not just the first failure
+      matrix:
+        sdk:
+          - name: minimum
+            version: ''
+          - name: latest v4
+            version: '4.*'
+    env:
+      ElastiCacheAwsSdkCoreVersion: ${{ matrix.sdk.version }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+
+      # The test project is an xUnit executable, run the same way as in dotnet.yml.
+      - name: Run the test suite
+        run: dotnet run --project dotnet/tests/AWS.DeveloperToolkit.ElastiCache.Tests --configuration Release
+
+  # No id-token permission here, so nothing in the build can mint a key.
+  build:
+    name: build and verify
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The requested version must match the csproj, must not be a prerelease, and the
+      # CHANGELOG must have an entry.
+      - name: Verify the requested version matches the csproj
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/dotnet_dev.py verify "$VERSION"
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+
+      # The csproj enables deterministic builds and SourceLink when GITHUB_ACTIONS is set.
+      - name: Pack
+        run: dotnet pack dotnet/src/AWS.DeveloperToolkit.ElastiCache --configuration Release --output artifacts
+
+      - name: Save the packages for the publish job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: |
+            artifacts/*.nupkg
+            artifacts/*.snupkg
+          if-no-files-found: error  # an empty artifact silently breaks the publish job
+
+  # The only job that can request an OIDC token, and only inside environment nuget. The
+  # environment's required reviewers are the approval to publish.
+  publish:
+    name: publish
+    needs: build
+    # A fork that copies this workflow cannot publish.
+    if: github.repository_owner == 'aws'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: nuget
+    permissions:
+      id-token: write  # OIDC token for nuget.org trusted publishing
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Retrieve the packages from the build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: artifacts
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+
+      # Before NuGet/login: a minted key cannot be revoked, so fail on a missing input first.
+      - name: Check the environment secret
+        env:
+          NUGET_USER: ${{ secrets.NUGET_USER }}
+        run: test -n "$NUGET_USER" || { echo "::error::environment secret NUGET_USER is not set"; exit 1; }
+
+      - name: Mint a one-hour nuget.org key
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Push to nuget.org
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          echo "::add-mask::$NUGET_API_KEY"
+          test -n "$NUGET_API_KEY" || { echo "::error::no key minted"; exit 1; }
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: key minted, nothing pushed."
+            ls artifacts
+            exit 0
+          fi
+          dotnet nuget push "artifacts/*.nupkg" --api-key "$NUGET_API_KEY" \
+            --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+      # Retries for up to ~15 minutes: nuget.org indexes a new version with a delay.
+      - name: Smoke-test nuget.org
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/dotnet_dev.py smoke "$VERSION"
