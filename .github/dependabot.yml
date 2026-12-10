@@ -33,6 +33,7 @@ updates:
       node:
         patterns: ["*"]
 
+  # .NET runtime and test dependencies in dotnet/**/*.csproj.
   - package-ecosystem: nuget
     directory: /dotnet
     schedule:

@@ -1,10 +1,16 @@
-# Developer Toolkit for ElastiCache for .NET
+# Developer Toolkit for Amazon ElastiCache (.NET)
 
 Generate IAM authentication tokens for Amazon ElastiCache for Valkey and Redis OSS on .NET 8 or later. The library works with any client that accepts an ACL username and password.
 
-## Generate a token
+## Installation
 
-Reference the library with `dotnet add reference /path/to/developer-toolkit-elasticache/dotnet/src/AWS.DeveloperToolkit.ElastiCache/AWS.DeveloperToolkit.ElastiCache.csproj`.
+To use the current source, clone this repository and run the following command from your .NET application's project directory:
+
+```bash
+dotnet add reference /path/to/developer-toolkit-elasticache/dotnet/src/AWS.DeveloperToolkit.ElastiCache/AWS.DeveloperToolkit.ElastiCache.csproj
+```
+
+## Generate a token
 
 ```csharp
 using AWS.DeveloperToolkit.ElastiCache;
@@ -41,24 +47,15 @@ using var auth = new ElastiCacheIamAuthTokenManager(new IamAuthTokenOptions
 var (username, password) = await auth.GetCredentialsAsync();
 ```
 
-For a client configured with a password at startup, populate its username and password from the tuple. For example, with StackExchange.Redis installed in your application:
-
-```csharp
-var configuration = new StackExchange.Redis.ConfigurationOptions
-{
-    EndPoints = { "my-group.example.cache.amazonaws.com:6379" },
-    Ssl = true,
-    User = username,
-    Password = password,
-};
-using var connection = await StackExchange.Redis.ConnectionMultiplexer.ConnectAsync(configuration);
-```
-
-This example supplies credentials at startup. If the client reuses its original password for future connections, recreate its connection with a current token when needed, or wire the manager into a client credential callback. Background refresh updates the manager's cached token. Existing connections follow the client's connection and reauthentication lifecycle.
+Supply the tuple as the client's ACL username and password. If the client only accepts credentials at startup, obtain a current token when recreating the connection. Background refresh updates the manager's cached token. Existing connections follow the client's connection and reauthentication lifecycle.
 
 The manager begins signing on the first request. It refreshes after five minutes by default, serves a cached token while it is usable, and shares one active refresh across concurrent requests. A 20-second margin keeps it from returning a cached token near expiry. After an authentication rejection, call `RefreshTokenAsync()` to invalidate the cached password and obtain a replacement before reconnecting. Dispose the manager when the application no longer needs it.
 
 Catch `ToolkitInputException` to handle validation and AWS configuration errors together. Its subclasses are `InvalidParameterException` and `ConfigurationException`.
+
+## Security
+
+Treat the IAM token as a short-lived bearer credential. Keep it out of logs and connect to ElastiCache over TLS.
 
 ## Build and test
 
@@ -73,3 +70,7 @@ dotnet format dotnet/AWS.DeveloperToolkit.ElastiCache.sln --verify-no-changes
 dotnet run --project dotnet/tests/AWS.DeveloperToolkit.ElastiCache.Tests --configuration Release
 dotnet pack dotnet/src/AWS.DeveloperToolkit.ElastiCache --configuration Release
 ```
+
+## License
+
+Apache-2.0. See [LICENSE](../LICENSE).

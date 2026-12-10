@@ -7,6 +7,10 @@ using Xunit;
 
 namespace AWS.DeveloperToolkit.ElastiCache.Tests;
 
+[CollectionDefinition(nameof(AwsConfigurationCollection), DisableParallelization = true)]
+public sealed class AwsConfigurationCollection;
+
+[Collection(nameof(AwsConfigurationCollection))]
 public sealed class TokenProviderTests
 {
     internal const string AccessKey = "AKIAIOSFODNN7EXAMPLE";
@@ -121,8 +125,10 @@ public sealed class TokenProviderTests
         Assert.Same(failure, error.InnerException);
     }
 
-    [Fact]
-    public void RejectsMissingRegion()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("ap-southeast-2")]
+    public async Task UsesSdkRegionChainWhenRegionEnvironmentVariablesAreAbsent(string? sdkRegion)
     {
         var originalRegion = AWSConfigs.AWSRegion;
         var originalProfile = AWSConfigs.AWSProfileName;
@@ -136,14 +142,25 @@ public sealed class TokenProviderTests
 
         try
         {
-            AWSConfigs.AWSRegion = null;
+            AWSConfigs.AWSRegion = sdkRegion;
             AWSConfigs.AWSProfileName = $"missing-region-{Guid.NewGuid():N}";
             FallbackRegionFactory.Reset();
 
-            var error = Assert.Throws<ConfigurationException>(
-                () => new ElastiCacheIamAuthTokenProvider(Options with { Region = null }));
-            Assert.Contains("No AWS region found", error.Message);
-            Assert.Null(error.InnerException);
+            var options = Options with { Region = null };
+            if (sdkRegion is null)
+            {
+                var error = Assert.Throws<ConfigurationException>(
+                    () => new ElastiCacheIamAuthTokenProvider(options));
+                Assert.Contains("No AWS region found", error.Message);
+                Assert.Null(error.InnerException);
+            }
+            else
+            {
+                var provider = new ElastiCacheIamAuthTokenProvider(
+                    options, new BasicAWSCredentials(AccessKey, SecretKey), new SigningClock());
+                var query = ParseQuery(await provider.GetTokenAsync());
+                Assert.Equal($"{AccessKey}/20250101/{sdkRegion}/elasticache/aws4_request", query["X-Amz-Credential"]);
+            }
         }
         finally
         {

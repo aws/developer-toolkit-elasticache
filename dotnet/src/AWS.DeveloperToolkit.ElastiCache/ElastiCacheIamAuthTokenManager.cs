@@ -98,13 +98,16 @@ public sealed class ElastiCacheIamAuthTokenManager : IDisposable
             disposed = true;
             cached = null;
             timer.Dispose();
-            stopping.Cancel();
-            if (pending is { } refresh)
+            // Cancellation can resume the refresh and clear pending.
+            var refresh = pending;
+            if (refresh is not null)
             {
                 refresh.TrySetException(new ObjectDisposedException(nameof(ElastiCacheIamAuthTokenManager)));
                 _ = refresh.Task.Exception;
             }
-            else
+
+            stopping.Cancel();
+            if (refresh is null)
             {
                 stopping.Dispose();
             }

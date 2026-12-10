@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Threading.Channels;
 using Amazon.Runtime;
 using Xunit;
 using static AWS.DeveloperToolkit.ElastiCache.Tests.TokenProviderTests;
@@ -40,44 +41,65 @@ public sealed class TokenManagerTests
         Assert.Equal(2, credentials.Calls);
     }
 
-    [Fact]
-    public async Task BackgroundRefreshRetriesWhileServingTheValidToken()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(8)]
+    public async Task BackgroundRefreshRetriesWhileServingTheValidToken(int failures)
     {
-        var failureObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var replacement = new TaskCompletionSource<ImmutableCredentials>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var replacementInstalled = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var credentials = new TestCredentials(attempt =>
+        var failure = new InvalidOperationException("Credential source unavailable");
+        var credentials = new TestCredentials(attempt => attempt switch
         {
-            if (attempt == 1)
-            {
-                return Task.FromResult(Initial);
-            }
-            if (attempt == 2)
-            {
-                failureObserved.SetResult();
-                return Task.FromException<ImmutableCredentials>(new InvalidOperationException("Credential source unavailable"));
-            }
-            return replacement.Task;
+            1 => Task.FromResult(Initial),
+            _ when attempt <= failures + 1 => Task.FromException<ImmutableCredentials>(failure),
+            _ => Task.FromResult(Rotated),
         });
         var clock = new TestClock();
-        using var manager = new ElastiCacheIamAuthTokenManager(Options, credentials,
-            onTokenChanged: token =>
-            {
-                if (token.Contains("ASIAEXAMPLE", StringComparison.Ordinal))
-                {
-                    replacementInstalled.SetResult(token);
-                }
-                throw new InvalidOperationException("Consumer callback failed");
-            }, timeProvider: clock);
+        using var manager = new ElastiCacheIamAuthTokenManager(Options, credentials, timeProvider: clock);
 
         var original = await manager.GetTokenAsync();
-        clock.Advance(TimeSpan.FromMinutes(5));
-        await failureObserved.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
-        Assert.Equal(original, await manager.GetTokenAsync());
-        replacement.SetResult(Rotated);
-        var refreshed = await replacementInstalled.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await clock.AdvanceToNextTimerAsync();
+        for (var retry = 0; retry < Math.Min(failures, 7); retry++)
+        {
+            var backoff = await clock.NextDelayAsync();
+            Assert.Equal(original, await manager.GetTokenAsync());
+            clock.Advance(backoff);
+        }
+
+        if (failures == 8)
+        {
+            var retryDelay = await clock.NextDelayAsync();
+            Assert.Equal(TimeSpan.FromSeconds(5), retryDelay);
+            Assert.Equal(9, credentials.Calls);
+            Assert.Equal(original, await manager.GetTokenAsync());
+
+            clock.Advance(retryDelay - TimeSpan.FromMilliseconds(1));
+            Assert.Equal(9, credentials.Calls);
+            clock.Advance(TimeSpan.FromMilliseconds(1));
+        }
+
+        // The next background schedule is installed only after the replacement is cached.
+        Assert.Equal(TimeSpan.FromMinutes(5), await clock.NextDelayAsync());
+        Assert.Equal(failures + 2, credentials.Calls);
+        Assert.Contains("X-Amz-Security-Token=session", await manager.GetTokenAsync());
+    }
+
+    [Fact]
+    public async Task ThrowingNotificationDoesNotPreventLaterRefreshes()
+    {
+        var notifications = Channel.CreateUnbounded<string>();
+        var credentials = new TestCredentials(attempt => Task.FromResult(attempt == 1 ? Initial : Rotated));
+        using var manager = new ElastiCacheIamAuthTokenManager(Options, credentials, onTokenChanged: token =>
+        {
+            notifications.Writer.TryWrite(token);
+            throw new InvalidOperationException("Consumer callback failed");
+        }, timeProvider: new TestClock());
+
+        var original = await manager.GetTokenAsync();
+        Assert.Equal(original, await ReadNextAsync(notifications.Reader));
+        var refreshed = await manager.RefreshTokenAsync();
+        Assert.Equal(refreshed, await ReadNextAsync(notifications.Reader));
+        Assert.NotEqual(original, refreshed);
         Assert.Equal(refreshed, await manager.GetTokenAsync());
-        Assert.Equal(3, credentials.Calls);
     }
 
     [Fact]
@@ -96,9 +118,14 @@ public sealed class TokenManagerTests
         using var manager = new ElastiCacheIamAuthTokenManager(Options, credentials, timeProvider: clock);
 
         var original = await manager.GetTokenAsync();
+        Assert.Equal(TimeSpan.FromMinutes(5), await clock.NextDelayAsync());
         clock.Advance(TimeSpan.FromSeconds(880));
         var expiredRefresh = manager.GetTokenAsync();
         firstFailure.SetException(failure);
+        for (var retry = 0; retry < 7; retry++)
+        {
+            await clock.AdvanceToNextTimerAsync();
+        }
         var error = await Assert.ThrowsAsync<TokenRefreshException>(() => expiredRefresh);
         var configurationError = Assert.IsType<ConfigurationException>(error.InnerException);
         Assert.Same(failure, configurationError.InnerException);
@@ -113,9 +140,15 @@ public sealed class TokenManagerTests
         var credentials = new TestCredentials(attempt => attempt <= 8
             ? Task.FromException<ImmutableCredentials>(failure)
             : Task.FromResult(Rotated));
-        using var manager = new ElastiCacheIamAuthTokenManager(Options, credentials, timeProvider: new TestClock());
+        var clock = new TestClock();
+        using var manager = new ElastiCacheIamAuthTokenManager(Options, credentials, timeProvider: clock);
 
-        var error = await Assert.ThrowsAsync<ConfigurationException>(manager.GetTokenAsync);
+        var pending = manager.GetTokenAsync();
+        for (var retry = 0; retry < 7; retry++)
+        {
+            await clock.AdvanceToNextTimerAsync();
+        }
+        var error = await Assert.ThrowsAsync<ConfigurationException>(() => pending);
         Assert.Same(failure, error.InnerException);
         Assert.Equal(8, credentials.Calls);
 
@@ -123,6 +156,26 @@ public sealed class TokenManagerTests
         Assert.Contains("X-Amz-Security-Token=session", token);
         Assert.Equal(token, await manager.GetTokenAsync());
         Assert.Equal(9, credentials.Calls);
+    }
+
+    [Fact]
+    public async Task DisposingDuringBackoffStopsRetriesAndFaultsPendingCallers()
+    {
+        var credentials = new TestCredentials(_ =>
+            Task.FromException<ImmutableCredentials>(new TimeoutException("Credential source timed out")));
+        var clock = new TestClock();
+        using var manager = new ElastiCacheIamAuthTokenManager(Options, credentials, timeProvider: clock);
+        var pending = manager.GetTokenAsync();
+
+        var backoff = await clock.NextDelayAsync();
+        Assert.False(pending.IsCompleted);
+        manager.Dispose();
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => pending);
+
+        await clock.WaitForTimerDisposalAsync(); // Background refresh timer.
+        await clock.WaitForTimerDisposalAsync(); // Backoff delay timer.
+        clock.Advance(backoff);
+        Assert.Equal(1, credentials.Calls);
     }
 
     [Fact]
@@ -158,53 +211,102 @@ public sealed class TokenManagerTests
         Assert.Equal("refreshAfter", Assert.Throws<InvalidParameterException>(() =>
             new ElastiCacheIamAuthTokenManager(Options, refreshAfter: TimeSpan.FromSeconds(seconds))).ParamName);
 
+    private static Task<T> ReadNextAsync<T>(ChannelReader<T> reader)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        return reader.ReadAsync(cancellation).AsTask().WaitAsync(TimeSpan.FromSeconds(5), cancellation);
+    }
+
     private sealed class TestClock : TimeProvider
     {
+        private readonly object gate = new();
+        private readonly List<ManualTimer> timers = [];
+        private readonly Channel<TimeSpan> schedules = Channel.CreateUnbounded<TimeSpan>();
+        private readonly Channel<ManualTimer> disposals = Channel.CreateUnbounded<ManualTimer>();
         private long ticks = new SigningClock().GetUtcNow().UtcTicks;
-        private RefreshTimer? refreshTimer;
 
         public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref ticks), TimeSpan.Zero);
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            if (refreshTimer is null)
+            lock (gate)
             {
-                refreshTimer = new RefreshTimer(this, callback, state);
-                refreshTimer.Change(dueTime, period);
-                return refreshTimer;
+                var timer = new ManualTimer(this, callback, state);
+                timer.Change(dueTime, period);
+                timers.Add(timer);
+                return timer;
             }
-
-            // Let Task.Delay drive retry continuations without waiting for the production backoff.
-            return System.CreateTimer(callback, state, TimeSpan.FromMilliseconds(1), period);
         }
+
+        public Task<TimeSpan> NextDelayAsync() => ReadNextAsync(schedules.Reader);
+
+        public Task WaitForTimerDisposalAsync() => ReadNextAsync(disposals.Reader);
+
+        public async Task AdvanceToNextTimerAsync() => Advance(await NextDelayAsync());
 
         public void Advance(TimeSpan elapsed)
         {
-            var now = Interlocked.Add(ref ticks, elapsed.Ticks);
-            refreshTimer?.FireIfDue(now);
-        }
-
-        private sealed class RefreshTimer(TestClock clock, TimerCallback callback, object? state) : ITimer
-        {
-            private long dueAt;
-
-            public bool Change(TimeSpan dueTime, TimeSpan period)
+            ManualTimer[] ready;
+            lock (gate)
             {
-                Interlocked.Exchange(ref dueAt, dueTime == Timeout.InfiniteTimeSpan
-                    ? long.MaxValue : (clock.GetUtcNow() + dueTime).UtcTicks);
-                return true;
-            }
-
-            public void FireIfDue(long now)
-            {
-                var scheduled = Interlocked.Read(ref dueAt);
-                if (now >= scheduled && Interlocked.CompareExchange(ref dueAt, long.MaxValue, scheduled) == scheduled)
+                var now = Interlocked.Add(ref ticks, elapsed.Ticks);
+                ready = timers.Where(timer => timer.DueAt <= now).ToArray();
+                foreach (var timer in ready)
                 {
-                    callback(state);
+                    timer.DueAt = long.MaxValue;
                 }
             }
 
-            public void Dispose() => Interlocked.Exchange(ref dueAt, long.MaxValue);
+            foreach (var timer in ready)
+            {
+                timer.Fire();
+            }
+        }
+
+        private sealed class ManualTimer(TestClock clock, TimerCallback callback, object? state) : ITimer
+        {
+            private bool disposed;
+
+            public long DueAt { get; set; } = long.MaxValue;
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                if (period != Timeout.InfiniteTimeSpan)
+                {
+                    throw new NotSupportedException("Tests only use one-shot timers.");
+                }
+
+                lock (clock.gate)
+                {
+                    if (disposed)
+                    {
+                        return false;
+                    }
+
+                    DueAt = dueTime == Timeout.InfiniteTimeSpan
+                        ? long.MaxValue : (clock.GetUtcNow() + dueTime).UtcTicks;
+                    if (dueTime != Timeout.InfiniteTimeSpan)
+                    {
+                        clock.schedules.Writer.TryWrite(dueTime);
+                    }
+                    return true;
+                }
+            }
+
+            public void Fire() => callback(state);
+
+            public void Dispose()
+            {
+                lock (clock.gate)
+                {
+                    disposed = true;
+                    if (clock.timers.Remove(this))
+                    {
+                        clock.disposals.Writer.TryWrite(this);
+                    }
+                }
+            }
+
             public ValueTask DisposeAsync()
             {
                 Dispose();
