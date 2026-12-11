@@ -33,6 +33,15 @@ updates:
       node:
         patterns: ["*"]
 
+  # .NET runtime and test dependencies in dotnet/**/*.csproj.
+  - package-ecosystem: nuget
+    directory: /dotnet
+    schedule:
+      interval: weekly
+    groups:
+      dotnet:
+        patterns: ["*"]
+
   # Java runtime and test dependencies in java/pom.xml.
   - package-ecosystem: maven
     directory: /java

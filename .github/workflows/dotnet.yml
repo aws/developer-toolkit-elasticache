@@ -1,0 +1,55 @@
+name: .NET CI
+
+on:
+  push:
+    branches:
+      - main
+      - "release-*"
+    paths:
+      - "dotnet/**"
+      - ".github/workflows/dotnet.yml"
+  pull_request:
+    paths:
+      - "dotnet/**"
+      - ".github/workflows/dotnet.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test with AWSSDK.Core (${{ matrix.sdk.name }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        sdk:
+          - name: minimum
+            version: ''
+          - name: latest v4
+            version: '4.*'
+    env:
+      ElastiCacheAwsSdkCoreVersion: ${{ matrix.sdk.version }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@c2fa09f4bde5ebb9d1777cf28262a3eb3db3ced7 # v5.2.0
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore dotnet/AWS.DeveloperToolkit.ElastiCache.sln
+
+      - name: Check formatting
+        run: dotnet format dotnet/AWS.DeveloperToolkit.ElastiCache.sln --no-restore --verify-no-changes
+
+      - name: Test
+        # The xUnit executable runs on both SDK 8 and newer hosted SDKs.
+        run: dotnet run --project dotnet/tests/AWS.DeveloperToolkit.ElastiCache.Tests --configuration Release --no-restore
+
+      - name: Build NuGet package
+        if: matrix.sdk.name == 'minimum'
+        run: dotnet pack dotnet/src/AWS.DeveloperToolkit.ElastiCache --configuration Release --no-restore

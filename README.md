@@ -3,7 +3,7 @@
 This repository contains libraries and tools for working with
 [Amazon ElastiCache](https://aws.amazon.com/elasticache/).
 
-The Python, Java, and Node.js libraries offer
+The Python, Java, Node.js, and .NET libraries offer
 [IAM authentication](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/auth-iam.html)
 for ElastiCache. They generate the signed token required to connect with an
 IAM-enabled user, allowing applications to authenticate to a Valkey or Redis OSS
@@ -16,6 +16,7 @@ cache with AWS credentials.
 | Python | [`developer-toolkit-elasticache`](https://pypi.org/project/developer-toolkit-elasticache/) on PyPI | [python/README.md](python/README.md) |
 | Java | `software.amazon.elasticache:developer-toolkit-elasticache` | [java/README.md](java/README.md) |
 | Node.js | `@aws/developer-toolkit-elasticache` on npm | [node/README.md](node/README.md) |
+| C# | `AWS.DeveloperToolkit.ElastiCache` | [dotnet/README.md](dotnet/README.md) |
 
 ## Quick start
 
@@ -74,6 +75,24 @@ const token = await generateIamAuthToken({
 Use the returned token as the password when connecting to the cache. See the
 [Node.js README](node/README.md) for requirements, the credential and region
 chains, the async token provider, and client integration examples.
+
+### C#
+
+```csharp
+using AWS.DeveloperToolkit.ElastiCache;
+
+var auth = new ElastiCacheIamAuthTokenProvider(new IamAuthTokenOptions
+{
+    ServerlessCacheName = "my-cache",
+    UserId = "iam-user",
+    Region = "us-east-1",
+});
+
+string password = await auth.GetTokenAsync();
+```
+
+Use `auth.UserId` as the username and the token as the password. See the
+[.NET README](dotnet/README.md) for project setup and automatic token refresh.
 
 ## Getting help
 
