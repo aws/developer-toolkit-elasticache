@@ -1,1 +1,4 @@
 * @aws/elasticache-devex
+
+# The NuGet trusted publishing policy pins this file; changes need a code-owner review.
+/.github/workflows/dotnet-release.yml @aws/elasticache-devex
