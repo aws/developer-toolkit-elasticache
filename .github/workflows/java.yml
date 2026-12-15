@@ -7,11 +7,9 @@ on:
       - "java/**"
       - "scripts/java_dev.py"
       - ".github/workflows/java.yml"
-  pull_request:
-    paths:
-      - "java/**"
-      - "scripts/java_dev.py"
-      - ".github/workflows/java.yml"
+  # Pull requests run this through ci.yml, which decides whether the
+  # Java package changed.
+  workflow_call:
 
 permissions:
   contents: read

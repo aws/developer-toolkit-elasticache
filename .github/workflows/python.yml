@@ -9,11 +9,9 @@ on:
       - "python/**"
       - "scripts/python_dev.py"
       - ".github/workflows/python.yml"
-  pull_request:
-    paths:
-      - "python/**"
-      - "scripts/python_dev.py"
-      - ".github/workflows/python.yml"
+  # Pull requests run this through ci.yml, which decides whether the
+  # Python package changed.
+  workflow_call:
 
 permissions:
   contents: read

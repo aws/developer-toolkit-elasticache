@@ -1,0 +1,89 @@
+name: CI
+
+# Single entry point for pull request CI. Works out which packages a PR
+# touches, runs their workflows, and reports one `gate` check that branch
+# protection can require. The per-language workflows stay path-filtered on
+# push so each package still builds standalone.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  # Map the PR's changed files to the packages that need testing. A change to
+  # a workflow runs the package it tests; a change to this file runs everything.
+  changes:
+    name: changed packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      python: ${{ steps.detect.outputs.python }}
+      java: ${{ steps.detect.outputs.java }}
+      node: ${{ steps.detect.outputs.node }}
+    steps:
+      - name: Detect changed packages
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}/files" --paginate --jq '.[].filename' > changed.txt
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          from pathlib import Path
+
+          packages = {
+              "python": ("python/", "scripts/python_dev.py", ".github/workflows/python.yml"),
+              "java": ("java/", "scripts/java_dev.py", ".github/workflows/java.yml"),
+              "node": ("node/", "scripts/node_dev.py", ".github/workflows/node.yml"),
+          }
+          everything = (".github/workflows/ci.yml",)
+
+          changed = Path("changed.txt").read_text().split()
+          for name, prefixes in packages.items():
+              hit = any(f.startswith(prefixes) or f.startswith(everything) for f in changed)
+              print(f"{name}={'true' if hit else 'false'}")
+          EOF
+          cat "$GITHUB_OUTPUT"
+
+  python:
+    name: python
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    uses: ./.github/workflows/python.yml
+
+  java:
+    name: java
+    needs: changes
+    if: needs.changes.outputs.java == 'true'
+    uses: ./.github/workflows/java.yml
+
+  node:
+    name: node
+    needs: changes
+    if: needs.changes.outputs.node == 'true'
+    uses: ./.github/workflows/node.yml
+
+  # Always runs. Passes when every package workflow either passed or was not
+  # needed. This is the one check to mark as required on the default branch.
+  gate:
+    name: gate
+    needs: [changes, python, java, node]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check results
+        env:
+          RESULTS: ${{ toJson(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          failed=$(echo "$RESULTS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')
+          if [ -n "$failed" ]; then
+            echo "::error::CI failed for: $(echo "$failed" | tr '\n' ' ')"
+            exit 1
+          fi

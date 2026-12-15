@@ -9,10 +9,9 @@ on:
     paths:
       - "node/**"
       - ".github/workflows/node.yml"
-  pull_request:
-    paths:
-      - "node/**"
-      - ".github/workflows/node.yml"
+  # Pull requests run this through ci.yml, which decides whether the
+  # Node package changed.
+  workflow_call:
 
 permissions:
   contents: read
